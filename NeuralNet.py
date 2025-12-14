@@ -54,6 +54,13 @@ class H(nn.Module):
             # 2. Convert to Sin/Cos (Fourier Features)
             x_fourier = torch.cat([torch.sin(x_proj), torch.cos(x_proj)], dim=-1)
             x = torch.cat([x, x_fourier], dim=-1)
+        self.register_buffer("sigma_k", torch.tensor(0.5))
+        self.register_buffer("sigma_w", torch.tensor(0.5))
+        self.register_buffer("beta_w", torch.tensor(0.075))
+        self.register_buffer("alpha_w", torch.tensor(0.52))
+        self.register_buffer("beta_k", torch.tensor(0.09))
+        self.register_buffer("Pr_t", torch.tensor(0.85))
+        self.register_buffer("nu_molecular", torch.tensor(1.5e-5))
 
 
 
@@ -64,6 +71,9 @@ class H(nn.Module):
     
     
     def compute_loss(self,raw_target_data,scaled_input_data,scaled_target_data, target_means, target_stds, input_means, input_stds):
+        target_means = target_means.detach()
+        target_stds  = target_stds.detach()
+        input_stds   = input_stds.detach()
         device = self.device
         spatial_std_inv = 1.0 / input_stds[:3] 
         R_specific = 287.058
@@ -99,6 +109,9 @@ class H(nn.Module):
                 velocity = real[0:3]
                 k = real[6:7]
                 omega = real[7:8] + 1e-7 #safety
+                eps = 1e-6
+                k = torch.clamp(k, min=eps)
+                omega = torch.clamp(omega, min=eps)
                 eddy_viscosity = k/omega
                 #density = pressure / (R_specific * temperature)
                 #d_density = ((d_pressure * temperature) - (pressure * d_temperature)) * 1 / (R_specific * (temperature**2))
@@ -106,15 +119,9 @@ class H(nn.Module):
 
                 div_mass = density * div_u + torch.dot(velocity.squeeze(), d_density.squeeze())
     
-                sigma_k = torch.tensor(0.5, device=scaled_input.device)
-                sigma_w = torch.tensor(0.5, device=scaled_input.device)
-                beta_w  = torch.tensor(0.075, device=scaled_input.device)
-                alpha_w = torch.tensor(0.52, device=scaled_input.device)
-                beta_k  = torch.tensor(0.09, device=scaled_input.device)
-                Pr_t    = torch.tensor(0.85, device=scaled_input.device)
                 nu_molecular = 1.5e-5
-                k_flux_vector = (density * velocity * k) - ((nu_molecular+(sigma_k*eddy_viscosity*density))*d_k)
-                omega_flux_vector = (density * velocity * omega) - ((nu_molecular+(sigma_w*eddy_viscosity*density))*d_omega)
+                k_flux_vector = (density * velocity * k) - ((nu_molecular+(self.sigma_k*eddy_viscosity*density))*d_k)
+                omega_flux_vector = (density * velocity * omega) - ((nu_molecular+(self.sigma_w*eddy_viscosity*density))*d_omega)
 
                 convective = density * torch.outer(velocity.squeeze(), velocity.squeeze())
                 delta_ij = torch.eye(3, device=device)
@@ -132,7 +139,7 @@ class H(nn.Module):
 
                 # Dissipation
                 
-                Y_omega = beta_w * density * (omega**2)
+                Y_omega = self.beta_w * density * (omega**2)
 
                 P_k = torch.sum(shear_strain_energy * d_velocity)
 
@@ -151,7 +158,7 @@ class H(nn.Module):
 
                 # 4. Final Scalar
                 k_bouyancy = coeff * g_dot_grad
-                k_dissipation = beta_k * density * k * omega
+                k_dissipation = self.beta_k * density * k * omega
                 # --- 2. ENERGY FLUX (Row 3) ---
                 # Formula: F_E = (rho * E_tot + P) * u - alpha_eff * grad(T)
                 
@@ -180,7 +187,7 @@ class H(nn.Module):
                 # F_momentum is (3, 3)
                 # F_energy is (3). We unsqueeze to (1, 3) to stack.
                 
-                W_K = P_k*alpha_w*omega/k
+                W_K = P_k*self.alpha_w*omega/k
                 
                 return (total_flux, F_energy,k_flux_vector, omega_flux_vector), (div_mass,k_bouyancy,k_dissipation,P_k,W_K,Y_omega, real,pred)  # Return (Target, Aux)
                     # Helper to get Real World Values from Normalized Input
@@ -221,6 +228,9 @@ class H(nn.Module):
             torch.mean(w_diffusion),
         ]),
         data_loss])
+        if not torch.isfinite(composition).all():
+            raise RuntimeError("NaN detected in loss composition")
+        
         return composition
 
     

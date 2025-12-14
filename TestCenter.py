@@ -21,7 +21,8 @@ else:
 if __name__ =='__main__':
     
     #file_path = "training_log.csv"
-    
+    torch.set_default_dtype(torch.float32)
+
     
 
     #device = torch.device("cpu")
@@ -120,10 +121,14 @@ if __name__ =='__main__':
                 optim.zero_grad()
                 composition = model.compute_loss(raw_target_data,scaled_input_data,scaled_target_data, target_means, target_stds, input_means, input_stds)
 
-                mean, std = adaptive_loss.running_statistics(composition)
+                mean, std = adaptive_loss.running_statistics(composition.detach())
                 loss = adaptive_loss.weighted_sum(composition[5:]) 
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+
+                if not torch.isfinite(grad_norm):
+                    print("⚠️ NON-FINITE GRADIENT DETECTED:", grad_norm)
+                    break
                 optim.step()  
                 
                 print(f'epoch: {epoch} pos: {sampler.pos} total loss: {loss} all losses: {composition[5:]}')
@@ -147,7 +152,7 @@ if __name__ =='__main__':
                 raw_target_data, scaled_target_data, raw_input_data, scaled_input_data, target_means, target_stds, input_means, input_stds = getData(batch_idx=sampler.valid[((n-1)*batch_size):(n*batch_size)],device=device)              
                 
 
-                optim.zero_grad()
+
                 composition = model.compute_loss(raw_target_data,scaled_input_data,scaled_target_data, target_means, target_stds, input_means, input_stds)
 
                 #mean, std = adaptive_loss.running_statistics(composition)

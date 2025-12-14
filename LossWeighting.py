@@ -69,7 +69,7 @@ class AdaptiveFeatureLoss(nn.Module):
             )
 
             std = torch.sqrt(var + eps)
-
+            std = std.clamp_min(1e-6)
         return self.composition_running_mean, std
 
     def step_epoch(self):
